@@ -216,6 +216,54 @@ def test_no_authority_means_no_token_but_a_signed_checkpoint(tmp_path, tsa, key,
     assert "timestamping failed" in caplog.text
 
 
+SECRET = "S3CRETPW"
+
+
+def _failure_text(urls, caplog, **kw):
+    """Everything a failed timestamp puts in logs and errors: the per-authority lines and the final error."""
+    import logging
+
+    with caplog.at_level(logging.INFO, logger="mnestiq"), pytest.raises(TimestampError) as err:
+        Timestamper(urls, timeout=5, **kw)(b"s" * 64)
+    return caplog.text + str(err.value)
+
+
+def test_a_password_in_the_url_does_not_reach_logs_or_errors(caplog):
+    """urllib reads user:password@host with no port as a host and a port, and its error repeats the "port",
+    which is the password. Nothing leaves this machine: the URL is refused before any connection."""
+    said = _failure_text([f"http://user:{SECRET}@127.0.0.1/"], caplog)
+    assert SECRET not in said and "user:" not in said
+    assert "http://127.0.0.1/" in said  # which authority failed is still shown
+
+
+def test_a_key_in_the_query_does_not_reach_logs_or_errors(tsa, caplog):
+    url = tsa(503, b"") + f"?apikey={SECRET}&region=eu"
+    said = _failure_text([url], caplog)
+    assert SECRET not in said and "region=eu" not in said
+    assert url.split("?")[0] + "?<hidden>" in said
+
+
+def test_an_error_that_repeats_the_whole_url_is_cleaned(monkeypatch, caplog):
+    """Some library errors quote the URL they were given. Every secret part is taken out, as written and
+    decoded."""
+    def fail(self, url, body):
+        raise ValueError(f"unknown url type: {url!r}")
+
+    monkeypatch.setattr(Timestamper, "_fetch", fail)
+    url = f"tsa.example/x?key={SECRET}%21&other=1#frag{SECRET}"
+    said = _failure_text([url], caplog)
+    assert SECRET not in said and "%21" not in said and "frag" not in said
+
+
+def test_the_recorder_warning_carries_no_secret(tmp_path, key, caplog):
+    rec = Recorder(FileSink(tmp_path / "e.jsonl"), agent_id="a", signing_key=key,
+                   timestamper=Timestamper([f"http://user:{SECRET}@127.0.0.1/"], timeout=5))
+    with rec.run() as run:
+        run.note("x")
+    rec.close()
+    assert "timestamping failed" in caplog.text and SECRET not in caplog.text
+
+
 def _response(token):
     from mnestiq.timestamps import _der
 

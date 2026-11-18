@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- A timestamp authority's password or API key no longer reaches logs or error messages. When an authority
+  failed, the address in the log had its `user:password@` part removed, but the library's own error text
+  could repeat it: a URL with a password and no port fails as a "nonnumeric port" that quotes the password. A
+  key in the query string was not removed at all. Now the query is shown as `<hidden>`, and every secret
+  part of the address is taken out of the error text as well. This only affects a custom authority address
+  that carries a password or key. The default authorities use neither. Found in our own testing.
+
 ## 1.1.1 (2026-11-15)
 
 A security fix, and fixes found in a review of 1.1.0. The security fix: a file named like the pinned key, in
