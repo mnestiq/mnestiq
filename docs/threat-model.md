@@ -39,6 +39,9 @@ removed for sharing without breaking the chain. The format is in [SPEC.md](../sp
 | A line that means two things to two parsers (duplicate keys, NaN) | Strict reading: refused | `test_a6` |
 | Cut the file back to an earlier checkpoint | The head kept elsewhere (`--head`), or the Evidence Vault | `test_a7` |
 | Rewrite everything and sign with your own key | The pinned key (`--trusted-key`) | `test_b1` |
+| A web page open on the same machine sends calls through the proxy, to have them signed as the agent's | Refused: a browser says where such a call comes from. Other programs on the machine can still use the proxy | `test_review_2026_12.py::test_a_call_from_a_web_page_is_refused_and_leaves_no_record` |
+| Hide a second request in the body of one the proxy refuses | The body is read away and the connection closed | `test_review_2026_12.py::test_the_body_of_a_refused_request_is_not_read_as_another_request` |
+| Listen on the proxy's port beside it, to receive the agent's calls and key (Windows) | The port is taken for the proxy alone | `test_review_2026_12.py::test_no_other_program_can_share_the_port` |
 | Put a file named like the pinned key into the folder `verify` is run in | A key given as text is never opened as a file | `test_reading_rules.py::test_a_file_named_like_the_pinned_key_does_not_take_its_place` |
 | Switch keys part-way | A key change needs a hand-over signed by the old key; error even without a pin | `test_b2` |
 | Hand over to your own key, from your own key | A hand-over vouches only if its signer was trusted | `test_b3` |
@@ -115,9 +118,12 @@ These are limits by design. We would rather you hear them from us.
    Opening an existing file is not fail-open. A recorder refuses to carry on from a file whose chain or
    signatures do not verify, whether or not `strict` is set, because carrying on would sign over it, so write
    access to the file is enough to stop a restart. Timestamp tokens and key pinning are checked only by
-   `mnestiq verify`. Keep the file as evidence and start a new one, or opt in to `on_damaged="new_file"`, which
-   needs a `FileSink`. It moves aside a file this recorder cannot continue: one that does not verify, or that
+   `mnestiq verify`. Keep the file as evidence and start a new one, or opt in to `on_damaged="new_file"`
+   (`mnestiq proxy --on-damaged new-file`), which needs a `FileSink`. It moves aside a file this recorder cannot continue: one that does not verify, or that
    holds another key or chain. It then starts a new chain that `verify` flags.
+   Records that could not be written, such as when the disk is full, are missing from a chain that verifies. The
+   recorder says how many in a note once it can write again, and `verify` warns `records_not_written`. One that is
+   stopped before that leaves no note.
 5. **Root on the vault server** can read the signer's key. Customers who copy anchors into their
    own write-once storage are still covered for everything anchored before.
 6. **Time between checkpoints** is the machine's own until the next timestamp.

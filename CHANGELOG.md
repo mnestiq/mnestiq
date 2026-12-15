@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.2 (2026-12-16)
 
 Fixes found in our own review of the whole code in December 2026. Nobody reported them, and we know of no use
 of them. The record format and spec version are unchanged. See the
