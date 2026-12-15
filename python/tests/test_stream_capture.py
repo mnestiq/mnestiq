@@ -442,6 +442,10 @@ class _Breaks(httpx.SyncByteStream):
         raise httpx.ReadError("connection lost")
 
 
+# Newer versions of the SDK raise their own error here, older ones the network library's.
+BROKEN = (httpx.ReadError, anthropic.APIConnectionError)
+
+
 def test_a_stream_that_breaks_records_what_arrived_and_raises():
     sink, rec = _recorder()
     instrument_models(rec)
@@ -449,7 +453,7 @@ def test_a_stream_that_breaks_records_what_arrived_and_raises():
         200, stream=_Breaks(STREAM_EVENTS[:3]), headers={"content-type": "text/event-stream"}))
     got = []
     with rec.run():
-        with pytest.raises(httpx.ReadError):
+        with pytest.raises(BROKEN):
             for event in _create_messages(client):
                 got.append(event.type)
     assert got == [e["type"] for e in STREAM_EVENTS[:3]]
@@ -777,7 +781,7 @@ def test_a_strict_recorder_never_replaces_the_stream_error():
     instrument_models(rec)
     client = _client(anthropic.Anthropic, lambda request: httpx.Response(
         200, stream=_Breaks(STREAM_EVENTS[:2]), headers={"content-type": "text/event-stream"}))
-    with rec.run(), pytest.raises(httpx.ReadError):
+    with rec.run(), pytest.raises(BROKEN):
         list(_create_messages(client))
 
 
