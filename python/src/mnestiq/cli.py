@@ -142,6 +142,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--allow-network", action="store_true", help="allow listening on an address other machines reach")
     p.add_argument("--allow-client", action="append", default=[], metavar="CIDR",
                    help="with --allow-network, an address range allowed to use the proxy (repeatable)")
+    p.add_argument("--allow-origin", action="append", default=[], metavar="ORIGIN",
+                   help="an agent that runs in a browser window, by its address such as http://localhost:3000 "
+                        "(repeatable). Calls from any other web page are refused")
+    p.add_argument("--on-damaged", choices=("refuse", "new-file"), default="refuse",
+                   help="an evidence file that cannot be continued: stop (default), or set it aside unchanged, start a "
+                        "new one that says so, and keep the agent working")
 
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):  # evidence may hold characters the console can't encode
@@ -312,10 +318,12 @@ def _proxy(args: argparse.Namespace) -> int:
         timestamper = Timestamper()
     recorder = Recorder(FileSink(args.evidence), agent_id=args.agent, operator_id=args.operator, signer=signer,
                         timestamper=timestamper, on_checkpoint=HeadFile(args.head) if args.head else None,
-                        checkpoint_interval=args.heartbeat_minutes * 60 if args.heartbeat_minutes else None)
+                        checkpoint_interval=args.heartbeat_minutes * 60 if args.heartbeat_minutes else None,
+                        on_damaged=args.on_damaged.replace("-", "_"))
     try:
         proxy = ModelProxy(recorder, upstreams=args.upstream or DEFAULT_UPSTREAMS, listen=args.listen,
-                           allow_network=args.allow_network, allow_clients=args.allow_client, tool_sources=sources)
+                           allow_network=args.allow_network, allow_clients=args.allow_client,
+                           allow_origins=args.allow_origin, tool_sources=sources)
         proxy.start()
     except BaseException:
         recorder.close()

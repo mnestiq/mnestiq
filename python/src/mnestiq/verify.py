@@ -116,6 +116,7 @@ EVENT_TYPES = frozenset({"run_start", "run_end", "llm_call", "tool_call", "appro
 RESTART_FIELD = "inherited_unsigned"  # in the attributes of the note a recorder writes when it resumes an unsigned end
 CLEAN_CLOSE_FIELD = "clean_close"  # in the attributes of the heartbeat a recorder writes before its last checkpoint
 UNCLEAN_RESUME_FIELD = "resumed_without_clean_close"  # in the note of a recorder that found no clean close to resume
+LOST_FIELD = "records_not_written"  # in the note of a recorder that could not write for a while, and then could
 CONTINUES_FIELD = "continues_from"  # in the note of a recorder that started a new chain and set the old file aside
 
 
@@ -773,6 +774,7 @@ class ChainVerifier:
             self._note_restart(rec, line_no, seq)
             self._note_unclean_resume(rec, line_no, seq)
             self._note_continues(rec, line_no, seq)
+            self._note_lost(rec, line_no, seq)
             self.pending.append((seq if seq is not None else -1, stored))
 
     def _note_unclean_resume(self, rec: dict, line_no: int, seq: int | None) -> None:
@@ -807,6 +809,17 @@ class ChainVerifier:
                          f"this chain was started in place of a file that could not be continued ({reason}). That "
                          f"file was renamed {name}, digest {digest}. Keep it and check it. If it is gone, nothing "
                          "here shows what it held", line_no, seq)
+
+    def _note_lost(self, rec: dict, line_no: int, seq: int | None) -> None:
+        """Warn about a recorder's note that records could not be written. The chain itself has no gap: nothing else
+        in the file shows it. It only ever adds a warning. Any other note of this shape is a note."""
+        claim = recorder_claim(rec, LOST_FIELD)
+        if not isinstance(claim, dict) or not _is_int(claim.get("count")) or claim["count"] < 1:
+            return
+        first, last = (plain_text(str(claim.get(name)))[:40] for name in ("first_at", "last_at"))
+        self.report.warn(LOST_FIELD,
+                         f"the recorder could not write {claim['count']} record(s) between {first} and {last}, for "
+                         "example because the disk was full. What the agent did then is not in this file", line_no, seq)
 
     def _note_restart(self, rec: dict, line_no: int, seq: int | None) -> None:
         """Keep a recorder's restart note if it names exactly the start of what is unsigned here. It only ever

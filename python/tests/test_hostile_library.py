@@ -1143,7 +1143,8 @@ def test_a_full_disk_is_survived_and_the_chain_goes_on(tmp_path, key, pub):
         run.note("after")
     rec.close()
     assert rec.failures >= 2
-    assert [r["attributes"]["message"] for r in _of_type(_verified(path, pub), "note")] == ["before", "after"]
+    assert [r["attributes"]["message"] for r in _of_type(_verified(path, pub), "note")] == [
+        "before", "after", "records could not be written, check this"]
 
 
 def test_a_half_line_that_cannot_be_removed_does_not_poison_the_file(tmp_path):
@@ -1184,7 +1185,8 @@ def test_two_half_lines_in_a_row_leave_nothing_behind(tmp_path):
         sink._fh.write = real
         run.note("after")
     rec.close()
-    assert [r["attributes"]["message"] for r in _of_type(_verified(path), "note")] == ["before", "after"]
+    assert [r["attributes"]["message"] for r in _of_type(_verified(path), "note")] == [
+        "before", "after", "records could not be written, check this"]
 
 
 def test_short_writes_are_finished(tmp_path, key, pub):
@@ -1223,7 +1225,8 @@ def test_a_failing_fsync_is_a_failure_and_leaves_no_half_record(tmp_path, key, p
         monkeypatch.undo()
         run.note("after")
     rec.close()
-    assert [r["attributes"]["message"] for r in _of_type(_verified(path, pub), "note")] == ["before", "after"]
+    assert [r["attributes"]["message"] for r in _of_type(_verified(path, pub), "note")] == [
+        "before", "after", "records could not be written, check this"]
 
 
 def test_a_failing_close_does_not_keep_the_file_locked(tmp_path, monkeypatch):

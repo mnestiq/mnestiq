@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import ctypes
 import hashlib
 import json
 import logging
@@ -943,6 +944,15 @@ _RESTRICT_SCRIPT = (
     "[System.IO.File]::SetAccessControl($env:MNESTIQ_ACL_PATH, $acl)")
 
 
+def _powershell() -> str:
+    """Windows PowerShell by its full path. By name alone, Windows looks in the current folder first, and would start
+    a powershell.exe somebody put there. The folder comes from Windows, not from a variable anyone can set."""
+    buffer = ctypes.create_unicode_buffer(260)
+    if not getattr(ctypes, "windll").kernel32.GetSystemDirectoryW(buffer, len(buffer)):  # noqa: B009 (Windows only)
+        raise SignerError("Windows did not say where its system folder is")
+    return str(Path(buffer.value) / "WindowsPowerShell" / "v1.0" / "powershell.exe")
+
+
 def restrict_to_owner(path: Path) -> None:
     """Only the current user may read ``path``: mode 600, or on Windows an access list naming only them."""
     if os.name != "nt":
@@ -950,7 +960,7 @@ def restrict_to_owner(path: Path) -> None:
         return
     # Plain .NET calls through Windows PowerShell, so no PowerShell module has to load.
     env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
-    result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _RESTRICT_SCRIPT],
+    result = subprocess.run([_powershell(), "-NoProfile", "-NonInteractive", "-Command", _RESTRICT_SCRIPT],
                             capture_output=True, text=True, check=False, timeout=60,
                             env={**env, "MNESTIQ_ACL_PATH": str(path)})
     if result.returncode != 0:

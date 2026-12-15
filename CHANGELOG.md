@@ -2,14 +2,41 @@
 
 ## Unreleased
 
+Fixes found in our own review of the whole code in December 2026. Nobody reported them, and we know of no use
+of them. The record format and spec version are unchanged. See the
+[security note](docs/security-notes/1.1.2.md).
+
 ### Security
 
+- **`mnestiq proxy` took calls from web pages.** A page open in a browser on the same machine could send a
+  request to the proxy, which recorded and signed it as the agent's own. The proxy now refuses a request with
+  an `Origin` header, or with a `Sec-Fetch-Site` other than `none`. `--allow-origin` (`allow_origins=`) names
+  an agent that runs in a browser window.
+- The proxy answered a refused request without reading its body, and then read that body as the next request.
+  It now reads it away and closes the connection.
+- On Windows, another program could listen on the proxy's port at the same time, and receive the agent's calls
+  with their API key after the proxy stopped. The proxy now takes the port for itself alone.
+- An API key that a provider repeated in an error was written to the evidence, in whole or in part, when the
+  error was cut in the middle of the key, when the key was in the query string, when it was in a header other
+  than the four the proxy knew, or when a header was sent twice. Keys are now taken from every header and
+  query parameter whose name says it holds one, and masked before the text is cut. `subscription-key` now
+  counts as such a name everywhere.
+- On Windows, creating a key started `powershell` by name, which Windows looks for in the current folder first.
+  It is now started by its full path.
 - A timestamp authority's password or API key no longer reaches logs or error messages. When an authority
   failed, the address in the log had its `user:password@` part removed, but the library's own error text
   could repeat it: a URL with a password and no port fails as a "nonnumeric port" that quotes the password. A
   key in the query string was not removed at all. Now the query is shown as `<hidden>`, and every secret
   part of the address is taken out of the error text as well. This only affects a custom authority address
   that carries a password or key. The default authorities use neither. Found in our own testing.
+
+### Added
+
+- `mnestiq proxy --on-damaged new-file` sets an evidence file that cannot be continued aside, unchanged, and
+  goes on with a new one that names it. Before, the proxy could only stop. Stopping is still the default.
+- Records that could not be written, for example because the disk was full, are told in the chain once writing
+  works again, with their number and the times of the first and the last. `mnestiq verify` warns
+  `records_not_written`. Before, nothing in the file showed them.
 
 ## 1.1.1 (2026-11-15)
 

@@ -7,6 +7,7 @@ import http.client
 import ipaddress
 import json
 import logging
+import os
 import queue
 import re
 import socket
@@ -18,9 +19,9 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote_plus, urlsplit
 
-from ..egress import _mask_params_in_text, sanitize_url
+from ..egress import _SECRET_PARAM, _mask_params_in_text, sanitize_url
 from ..integrations._common import _CLOSED_EARLY
 from ..integrations.openai import chat_left_out
 from ..recorder import _UNKNOWN, Recorder, Run
@@ -52,12 +53,12 @@ _NOT_FORWARDED = frozenset({"connection", "keep-alive", "proxy-authenticate", "p
 _KEPT_HEADERS = ("user-agent", "anthropic-version", "anthropic-beta", "openai-beta", "openai-organization",
                  "openai-project", "x-stainless-lang", "x-stainless-package-version", "x-stainless-runtime")
 _PROVIDER_IDS = ("request-id", "x-request-id", "apim-request-id")
-_CREDENTIAL_HEADERS = ("authorization", "x-api-key", "api-key", "x-goog-api-key")
 # Masks key=, token=... in anything logged: a malformed request line is logged as it came.
 _SECRET_IN_TEXT = re.compile(r"(?i)((?:api[_-]?)?key|token|secret|sig|signature|password|auth)=[^&\s'\"]+")
 _MiB = 1 << 20
 _CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]{1,8}")  # hex digits only: no sign, no 0x, no 4 GiB chunks
 _MAX_TRAILERS = 64
+_DROP_SECONDS = 5.0  # for reading away the body of a refused request
 
 
 @dataclass(frozen=True)
@@ -169,6 +170,7 @@ class ModelProxy:
         listen: str = "127.0.0.1:8787",
         allow_network: bool = False,
         allow_clients: Iterable[str] = (),
+        allow_origins: Iterable[str] = (),
         tool_sources: dict[str, str] | None = None,
         max_request_bytes: int = 64 * _MiB,
         max_capture_bytes: int = 64 * _MiB,
@@ -195,6 +197,7 @@ class ModelProxy:
                                  "(--allow-network) and the addresses allowed to use the proxy (--allow-client)")
             if not self.allow_clients:
                 raise ValueError("listening on the network needs at least one allowed client address (--allow-client)")
+        self.allow_origins = frozenset(o.strip().rstrip("/").lower() for o in allow_origins)
         self.tool_sources = dict(tool_sources or {})
         self.max_request_bytes = max_request_bytes
         self.max_capture_bytes = max_capture_bytes
@@ -275,6 +278,14 @@ class ModelProxy:
             return False
         name = host.rsplit(":", 1)[0] if not host.endswith("]") else host
         return _is_loopback(name.strip("[]"))
+
+    def origin_allowed(self, headers: Any) -> bool:
+        """A web page can send a call to this machine, and it would be signed as the agent's. A browser says where
+        such a call comes from. An agent that is not in a browser sends neither header."""
+        origins = headers.get_all("Origin") or []
+        if origins:
+            return all(o.strip().rstrip("/").lower() in self.allow_origins for o in origins)
+        return (headers.get("Sec-Fetch-Site") or "none").strip().lower() == "none"
 
     def route(self, path: str) -> tuple[Upstream, str] | None:
         if not path.startswith("/"):
@@ -361,11 +372,12 @@ class ModelProxy:
             attributes["request_understood"] = False
             attributes["request_note"] = REPEATED_KEY
         answer = capture.answer() if capture is not None else None
+        secrets = _credentials(request_headers, rest)
         if capture is not None and capture.stream_error is not None:  # the cause, before what followed
-            error = "the provider reported an error in the stream: " + _short(capture.stream_error) + (
+            error = "the provider reported an error in the stream: " + _short(capture.stream_error, secrets) + (
                 f" ({error})" if error else "")
         if status is not None and status >= 400 and error is None:
-            error = f"HTTP {status}" + (f": {_error_message(answer)}" if answer else "")
+            error = f"HTTP {status}" + (f": {_error_message(answer, secrets)}" if answer else "")
         if answer is not None and (status or 0) < 400:
             try:
                 fields.update(answer_fields(api, answer))
@@ -384,7 +396,7 @@ class ModelProxy:
         if error is None and capture is not None and capture.ended_early:
             error = _CLOSED_EARLY  # as the SDK path says of a stream that did not reach its end
         if error:
-            fields["error"] = _without(error, _credentials(request_headers))
+            fields["error"] = _without(error, secrets)
         fields["attributes"] = attributes
         return fields
 
@@ -417,15 +429,20 @@ def _addresses(conn: http.client.HTTPConnection) -> dict:
         return {}
 
 
-def _credentials(headers: Any) -> list[str]:
-    """The keys a request carried, to make sure none is written down, even if a provider echoes one."""
-    found = []
-    for name in _CREDENTIAL_HEADERS:
-        value = (headers.get(name) or "").strip()
-        value = value.split(" ", 1)[1].strip() if " " in value else value  # "Bearer sk-..."
-        if len(value) >= 8:
-            found.append(value)
-    return found
+def _credentials(headers: Any, path: str = "") -> list[str]:
+    """The keys a request carried, in any header or query parameter with the name of one, to make sure none is
+    written down, even if a provider echoes it. The longest first, so that no part of one is left."""
+    found: set[str] = set()
+    for name, value in headers.items():
+        if name.lower().startswith("x-mnestiq-") or not (_SECRET_PARAM.search(name) or name.lower().endswith("-key")):
+            continue
+        value = str(value).strip()
+        found.update((value, value.split(" ", 1)[-1].strip()))  # "Bearer sk-..."
+    for part in path.partition("?")[2].replace(";", "&").split("&"):
+        name, _, value = part.partition("=")
+        if _SECRET_PARAM.search(unquote_plus(name)):
+            found.update((value, unquote_plus(value)))
+    return sorted((v for v in found if len(v) >= 8), key=len, reverse=True)
 
 
 def _without(text: str, secrets: list[str]) -> str:
@@ -434,14 +451,15 @@ def _without(text: str, secrets: list[str]) -> str:
     return text
 
 
-def _error_message(answer: dict) -> str:
+def _error_message(answer: dict, secrets: list[str]) -> str:
     err = answer.get("error")
     message = err.get("message") if isinstance(err, dict) else err
-    return _short(message if message is not None else answer)
+    return _short(message if message is not None else answer, secrets)
 
 
-def _short(value: Any, limit: int = 300) -> str:
-    text = value if isinstance(value, str) else json.dumps(value, default=str)[:limit]
+def _short(value: Any, secrets: list[str], limit: int = 300) -> str:
+    # Masked before it is cut: a key across the cut would no longer be found, and most of it would stay.
+    text = _without(value if isinstance(value, str) else json.dumps(value, default=str), secrets)
     return text if len(text) <= limit else text[:limit] + "..."
 
 
@@ -536,12 +554,21 @@ class _TooLarge(Exception):
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 128  # the default of 5 drops calls in a burst on Linux
+    # On Windows this option lets a second program take the same port, and the agent's calls and key with it once the
+    # proxy restarts. Elsewhere it only lets a restarted proxy have its port back at once.
+    allow_reuse_address = os.name != "nt"
 
     def __init__(self, address: tuple[str, int], proxy: ModelProxy) -> None:
         self.proxy = proxy
         self.address_family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
         self._slots = threading.BoundedSemaphore(proxy.max_connections)
         super().__init__(address, _Handler)
+
+    def server_bind(self) -> None:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:  # Windows: nobody else on this port, whatever they ask for
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
 
     def process_request(self, request: Any, client_address: Any) -> None:
         if not self._slots.acquire(blocking=False):
@@ -571,6 +598,7 @@ class _Handler(BaseHTTPRequestHandler):
     error_message_format = '{"error": {"type": "mnestiq_proxy", "message": "%(code)d: %(explain)s"}}\n'
     sys_version = ""
     server: _Server
+    _body_unread = False
 
     def setup(self) -> None:
         super().setup()
@@ -594,14 +622,27 @@ class _Handler(BaseHTTPRequestHandler):
 
     do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = do_OPTIONS = do_GET
 
+    def _drop_body(self) -> None:
+        """Read away the body of a request that is refused unread. Left there, it would be read as the next request,
+        with any headers its sender likes. The connection is closed as well, and closed without reading first the
+        sender may never see the answer."""
+        self.close_connection = True
+        self._body_unread = False
+        with contextlib.suppress(_TooLarge, ValueError, OSError):
+            self.connection.settimeout(min(_DROP_SECONDS, self.server.proxy.client_timeout))
+            self._read_body(min(_MiB, self.server.proxy.max_request_bytes))
+
     def _refuse(self, status: int, message: str) -> None:
+        if self._body_unread:
+            self._drop_body()
         body = json.dumps({"error": {"type": "mnestiq_proxy", "message": message}}).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         if status in (400, 413, 502):
-            self.send_header("Connection", "close")
             self.close_connection = True
+        if self.close_connection:
+            self.send_header("Connection", "close")
         try:
             self.end_headers()
             if self.command != "HEAD":
@@ -612,15 +653,21 @@ class _Handler(BaseHTTPRequestHandler):
     def _proxy(self) -> None:
         proxy = self.server.proxy
         client = self.client_address[0]
+        self._body_unread = True
         if not proxy.client_allowed(client):
             return self._refuse(403, "this address may not use the proxy")
         if not proxy.host_allowed(self.headers.get("Host")):
             return self._refuse(421, "the proxy answers only to names of this machine")
+        if not proxy.origin_allowed(self.headers):
+            _log.warning("proxy: refused a call from a web page or browser window")
+            return self._refuse(403, "the proxy takes no calls from a web page. For an agent that runs in a browser "
+                                     "window, start the proxy with --allow-origin and its address")
         route = proxy.route(self.path)
         if route is None:
             return self._refuse(404, "no upstream at this path: use /<upstream>/..., with one of "
                                      + ", ".join(proxy.upstreams))
         up, rest = route
+        self._body_unread = False
         try:
             body = self._read_body(proxy.max_request_bytes)
         except _TooLarge:
