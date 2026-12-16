@@ -92,7 +92,7 @@ EGRESS_HEADER = "X-Mnestiq-Egress-Id"
 DEFAULT_IGNORE_HOSTS = frozenset({"api.anthropic.com", "api.openai.com"})
 
 _SECRET_PARAM = re.compile(
-    r"(?i)(api[_-]?key|access[_-]?key|^key$|token|secret|passw|^pass$|pwd|^pin$|signature|^sig$|credential|auth|"
+    r"(?i)(api[_-]?key|access[_-]?key|subscription[_-]?key|^key$|token|secret|passw|^pass$|pwd|^pin$|signature|^sig$|credential|auth|"
     r"^code$|session|jwt|bearer|private|cookie|^otp$)"
 )
 _IN_PROGRESS = {0, errno.EINPROGRESS, errno.EWOULDBLOCK, errno.EALREADY, 10035}  # 10035: WSAEWOULDBLOCK

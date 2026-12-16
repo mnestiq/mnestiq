@@ -497,19 +497,27 @@ class SlowVault(TroubledVault):
 
 
 def test_a_slow_vault_holds_up_only_its_own_chain(tmp_path):
-    vault = SlowVault()
-    vault.delay = 0.5
-    served = serve(tmp_path / "signer", vault)
+    together = threading.Barrier(4)
+
+    class Meeting(TroubledVault):
+        meet = False
+
+        def sign(self, algorithm, digest):
+            if self.meet:
+                together.wait(20)  # goes on only when all four are here. One after another, it breaks
+            return super().sign(algorithm, digest)
+
+    vault = Meeting()
+    served = serve(tmp_path / "signer", vault, sign_deadline=30)
+    vault.meet = True
     try:
         replies = []
         payloads = [checkpoint(served.pub, chain=c) for c in ("a", "b", "c", "d")]
         requests = [threading.Thread(target=lambda p=p: replies.append(ask(served.svc, p))) for p in payloads]
-        started = time.monotonic()
         for thread in requests:
             thread.start()
         for thread in requests:
             thread.join()
-        assert time.monotonic() - started < 1.5  # one after another would take 2 seconds
         assert all("signature" in reply for reply in replies) and len(log_of(served)) == 4
     finally:
         served.client.close()

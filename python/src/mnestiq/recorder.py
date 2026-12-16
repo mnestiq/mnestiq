@@ -47,6 +47,7 @@ from .verify import (
     CLEAN_CLOSE_FIELD,
     CONTINUES_FIELD,
     EVENT_TYPES,
+    LOST_FIELD,
     RESTART_FIELD,
     UNCLEAN_RESUME_FIELD,
     ChainVerifier,
@@ -370,6 +371,7 @@ class Recorder:
         self.strict = strict
         self.max_content_bytes = max_content_bytes
         self.failures = 0
+        self._lost: dict | None = None  # records the sink did not take, not yet told in the chain
         self._warned = False
         self._warned_note = False
         self._closed = False
@@ -443,6 +445,8 @@ class Recorder:
             if not isinstance(sink, FileSink):
                 raise RecorderError(f"{damage} (on_damaged=\"new_file\" needs a FileSink)") from damage
             continues_from = _set_aside(sink, damage)
+            _log.warning("mnestiq: the evidence file could not be continued (%s). It was renamed %s, and a new one was "
+                         "started", continues_from["reason"], continues_from["file"])
             last, before_last, pending, chain_key = None, None, [], None
         if last is not None:
             self.chain_id = last["chain_id"]
@@ -599,7 +603,13 @@ class Recorder:
         from .egress import suppress_egress
 
         with suppress_egress():  # a sink's traffic is the recorder's own, and this runs under its lock
-            self._sink.append(record)
+            try:
+                self._sink.append(record)
+            except Exception:
+                if record["kind"] == "event" and record.get("run_id") != f"recorder-{self.chain_id[:8]}":
+                    lost = self._lost or {"count": 0, "first_at": record["ts"]["wall"]}  # its own notes are tried again
+                    self._lost = {**lost, "count": lost["count"] + 1, "last_at": record["ts"]["wall"]}
+                raise
         self._seq += 1
         self._prev = record["record_hash"]
         if self._witness is not None:  # a slot and a wake-up: the sender's thread does the rest
@@ -620,6 +630,10 @@ class Recorder:
         """Append one event. ``body`` holds event fields (event_type, run_id, ...). Raises on failure."""
         with self._lock:
             record = self._append(body)
+            try:  # writing works again
+                self._note_lost()
+            except Exception as exc:  # the event is written. The note is tried again later
+                self._record_failure(exc)
             due = len(self._pending) >= self._checkpoint_every or body.get("event_type") in self._checkpoint_on
             if self._signer is not None and due and time.monotonic() >= self._next_try:
                 try:
@@ -840,7 +854,18 @@ class Recorder:
         if SPEC_VERSION != "0.1" and self._signer is not None and (self._pending or self._seq != self._opened_at):
             self._note({"message": "recorder closed normally", CLEAN_CLOSE_FIELD: True}, "heartbeat")
 
+    def _note_lost(self) -> None:
+        """Say in the chain that records are missing from it. Otherwise a full disk leaves a file with no sign of it."""
+        if self._lost is None or self._checkpointing:
+            return
+        try:
+            self._note({"message": "records could not be written, check this", LOST_FIELD: self._lost})
+        except Exception as exc:
+            raise _NoteNotWritten(f"the note about records not written could not be written: {exc!r}") from exc
+        self._lost = None
+
     def _note_owed(self) -> None:
+        self._note_lost()
         if self._owed is None:
             return
         try:

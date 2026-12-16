@@ -690,7 +690,10 @@ def test_many_threads_instrumenting_undoing_and_calling():
     threads = [threading.Thread(target=guarded(w)) for w in work]
     for thread in threads:
         thread.start()
+    until = time.monotonic() + 60  # switching on the first time imports the SDKs, which takes seconds on a busy machine
     time.sleep(1.0)
+    while not _events(sink) and time.monotonic() < until:
+        time.sleep(0.05)
     stop.set()
     for thread in threads:
         thread.join(30)

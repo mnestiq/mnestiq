@@ -114,11 +114,24 @@ which the proxy does not see.
 - **It listens on this machine only** unless you pass `--allow-network` and at least one
   `--allow-client` address range. Between the agent and the proxy the traffic is plain HTTP and
   carries the API key: keep it on the same host, or on a network you trust, or put TLS in front.
+- **Web pages cannot use it.** A page open in a browser on the same machine can send requests to
+  `127.0.0.1`. The proxy refuses a request that a browser marks as coming from a page (an `Origin`
+  header, or `Sec-Fetch-Site` with any value but `none`), so a page cannot write records in your agent's
+  name. For an agent that itself runs in a browser window, such as some desktop apps, name its address
+  with `--allow-origin http://localhost:3000`. Other programs on the machine can still use the proxy.
+- **The port is the proxy's alone.** On Windows the proxy takes its port so that no other program can
+  share it. If another program already has the port, the proxy stops with an error.
 - **The API key in the request passes through and is not written down.** Only an allowlist of request
-  headers is recorded (the client and API version), and any key a provider echoes in an error is
-  masked. A key a provider echoes in a normal answer is recorded with that answer. Keys in a query string are masked in the evidence and the logs.
-- **Recording never stops a call.** If writing evidence fails, the call goes through, and the
-  failure is counted and logged.
+  headers is recorded (the client and API version). A key the request carried, in a header or a query
+  parameter whose name says it holds one, is masked when a provider echoes it in an error. A key a provider echoes in a normal answer is recorded with that answer. Keys in a query string are masked in the evidence and the logs.
+- **A write that fails does not stop a call.** If the disk is full, the call goes through, and the
+  failure is counted and logged. Once writing works again, a note in the chain says how many records are
+  missing and between which times, and `mnestiq verify` warns `records_not_written`. A proxy that is stopped
+  before writing works again cannot leave that note.
+- **A file that cannot be continued stops the proxy, unless you choose otherwise.** If the evidence file
+  was changed or damaged, the proxy does not start, and an agent that depends on it has no model. With
+  `--on-damaged new-file` the proxy renames that file, unchanged, starts a new one whose first note names
+  the old file and its digest, and goes on. `mnestiq verify` warns `continues_from` about the new file.
 - **Limits:** request bodies up to 64 MiB, answers kept up to 64 MiB, 256 connections at once.
   The proxy forwards only to the upstreams it was started with.
 

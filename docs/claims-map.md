@@ -2,7 +2,7 @@
 
 This lists the security claims and absolute statements we took from the public documents, the test that backs each one, and what changed where a test showed a claim was too strong. It does not cover every sentence, and a statement that is not listed has not been mapped here. Test names are `file::name`, files in `python/tests`, and an `(xfail)` test is a strict expected failure: it shows the claim failing today and goes red when the code is fixed, so the wording and the map change together. `backed` means an existing test was read and covers the claim's whole scope, `backed by new test` means `python/tests/test_claims.py` adds what was missing, `partly` means it holds in normal use and a test or the text shows where it stops, `not testable` is an organisational or third-party statement, `stated limit` is a limit the documents state that no test here carries out, `false` means a test shows it failing in an ordinary case, and `corrected` means the document's wording was changed to what the tests show. The first column keeps each claim as it was first written, except where the document's wording was corrected later, and line numbers are those of the documents at the last re-check.
 
-Counts over 301 claims: 123 backed, 98 backed by new test, 11 partly, 6 stated limit, 30 not testable, 0 false, 33 corrected.
+Counts over 306 claims: 123 backed, 103 backed by new test, 11 partly, 6 stated limit, 30 not testable, 0 false, 33 corrected.
 
 ## docs/threat-model.md
 
@@ -229,6 +229,11 @@ Counts over 301 claims: 123 backed, 98 backed by new test, 11 partly, 6 stated l
 | Recording never stops a call (docs/proxy.md:114) | backed by new test | `test_proxy.py::test_a_recording_failure_never_stops_the_call`, `test_claims.py::test_no_request_body_stops_the_call` |  |
 | Limits: 64 MiB requests, answers kept up to 64 MiB, 256 connections at once (docs/proxy.md:116) | backed by new test | `test_claims.py::test_the_documented_limits_are_the_defaults`, `test_proxy.py::test_an_oversized_request_is_refused`, `test_claims.py::test_an_answer_past_the_capture_limit_reaches_the_agent_whole_and_is_not_kept`, `test_claims.py::test_connections_past_the_limit_are_turned_away` |  |
 | The proxy forwards only to the upstreams it was started with (docs/proxy.md:117) | backed by new test | `test_claims.py::test_the_proxy_forwards_only_to_the_upstreams_it_was_given`, `test_proxy.py::test_unknown_paths_and_foreign_host_names_are_refused` |  |
+| The proxy refuses a request that a browser marks as coming from a page (docs/proxy.md) | backed by new test | `test_review_2026_12.py::test_a_call_from_a_web_page_is_refused_and_leaves_no_record` |  |
+| On Windows no other program can share the proxy's port (docs/proxy.md) | backed by new test | `test_review_2026_12.py::test_no_other_program_can_share_the_port` |  |
+| A key the request carried is masked when a provider echoes it in an error (docs/proxy.md) | backed by new test | `test_review_2026_12.py::test_a_key_repeated_in_an_error_is_masked_whole` |  |
+| Records that could not be written are told in the chain, and verify warns (docs/proxy.md) | backed by new test | `test_review_2026_12.py::test_records_lost_to_a_full_disk_are_told_in_the_chain` |  |
+| With --on-damaged new-file the proxy sets the file aside unchanged and goes on (docs/proxy.md) | backed by new test | `test_review_2026_12.py::test_the_proxy_can_set_a_damaged_file_aside_and_go_on` |  |
 | About 1.3 ms per call overhead (docs/proxy.md:121) | not testable | none | A measurement on one machine, so no test here repeats it. |
 
 ## docs/install.md

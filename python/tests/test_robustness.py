@@ -80,7 +80,7 @@ def test_failed_write_leaves_no_partial_record(tmp_path):
     rec.close()
     assert verify_file(path).ok  # no half line, no gap in the chain
     assert [e.get("attributes", {}).get("message") for e in _events(path) if e["event_type"] == "note"] == \
-        ["ok", "disk has space again"]
+        ["ok", "disk has space again", "records could not be written, check this"]
 
 
 # --- never break the agent ---------------------------------------------------------------------
@@ -401,7 +401,7 @@ def test_a_failed_write_never_reaches_the_file_later(tmp_path, monkeypatch):
     rec.close()
     notes = [json.loads(line)["attributes"]["message"] for line in path.read_text().splitlines()
              if json.loads(line).get("event_type") == "note"]
-    assert notes == ["before", "after"]
+    assert notes == ["before", "after", "records could not be written, check this"]
     assert verify_file(path).ok
 
 

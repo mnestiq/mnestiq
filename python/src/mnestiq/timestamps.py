@@ -88,9 +88,11 @@ class Timestamper:
                 verify_token(token, signature, self.roots, nonce=request.nonce)
                 return token
             except Exception as exc:
-                shown = _without_credentials(url)  # this goes to logs and into error messages
-                problems.append(f"{shown}: {exc}")
-                _log.info("mnestiq: timestamp from %s failed: %r", shown, exc)
+                # Both go to logs and into error messages. The library's own error text can repeat the URL,
+                # or part of it (a password as a "port"), so it is cleaned as well as the URL.
+                shown, said = _without_credentials(url), _safe_error(exc, url)
+                problems.append(f"{shown}: {said}")
+                _log.info("mnestiq: timestamp from %s failed: %s", shown, said)
         raise TimestampError("no timestamp authority answered: " + "; ".join(problems))
 
     def _post(self, url: str, body: bytes) -> bytes:
@@ -297,12 +299,44 @@ def _der(tag: int, content: bytes) -> bytes:
     return bytes([tag, 0x80 | len(size)]) + size + content
 
 
+_HIDDEN = "<hidden>"
+
+
 def _without_credentials(url: str) -> str:
-    """The URL without a user:password@ part, for logs."""
+    """The URL for logs: no user:password@ part, and the query and fragment hidden, since API keys are often
+    put in the query."""
     try:
         parts = urllib.parse.urlsplit(url)
     except ValueError:  # called while handling a failure: the next authority must still get its turn
         return "<unparseable url>"
-    if "@" not in parts.netloc:
-        return url
-    return urllib.parse.urlunsplit(parts._replace(netloc=parts.netloc.rsplit("@", 1)[1]))
+    return urllib.parse.urlunsplit(parts._replace(netloc=parts.netloc.rsplit("@", 1)[-1],
+                                                  query=_HIDDEN if parts.query else "",
+                                                  fragment=_HIDDEN if parts.fragment else ""))
+
+
+def _secrets_in(url: str) -> list[str]:
+    """The parts of a URL that must not reach a log: the login details, and the query and fragment whole and
+    value by value, as written and decoded. A value under 4 characters is no secret, and hiding it would blank
+    every "1" in the message. Longest first, so a whole part is replaced before its pieces."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return [url]  # which part is secret cannot be told: hide all of it
+    found = []
+    if "@" in parts.netloc:
+        userinfo = parts.netloc.rsplit("@", 1)[0]
+        found += [userinfo, *userinfo.split(":", 1)]
+    for part in (parts.query, parts.fragment):
+        if part:
+            found.append(part)
+            found += [v for piece in part.split("&") for v in (piece, piece.partition("=")[2]) if len(v) >= 4]
+    found += [urllib.parse.unquote(s) for s in found]
+    return sorted({s for s in found if s}, key=len, reverse=True)
+
+
+def _safe_error(exc: BaseException, url: str) -> str:
+    """The exception's type and text for a log line, with every secret part of the URL taken out."""
+    text = f"{type(exc).__name__}: {exc}"
+    for secret in _secrets_in(url):
+        text = text.replace(secret, _HIDDEN)
+    return text
