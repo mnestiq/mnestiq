@@ -49,7 +49,8 @@ export OPENAI_BASE_URL=http://127.0.0.1:8787/openai/v1        # OpenAI SDKs
 ```
 
 On Windows PowerShell: `$env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8787/anthropic"`. Azure OpenAI,
-and local models through Ollama, vLLM or LiteLLM, work too: see [docs/proxy.md](docs/proxy.md).
+and local models through Ollama, vLLM or LiteLLM, work too: see [docs/proxy.md](docs/proxy.md). So does
+Claude Code in a terminal, with the same Anthropic setting: see [Claude Code](docs/proxy.md#claude-code).
 
 **2. From inside your Python code**, which also sees tool calls, approvals and network connections:
 

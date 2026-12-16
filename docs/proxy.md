@@ -35,6 +35,7 @@ recording support-bot's model calls to evidence/support-bot.jsonl
 |---|---|
 | OpenAI SDKs (Python, Node, .NET, Go, Java) | `OPENAI_BASE_URL=http://127.0.0.1:8787/openai/v1`, or the client's base URL option |
 | Anthropic SDKs | `ANTHROPIC_BASE_URL=http://127.0.0.1:8787/anthropic`, or the client's base URL option |
+| Claude Code, in a terminal | `ANTHROPIC_BASE_URL=http://127.0.0.1:8787/anthropic`, see [below](#claude-code) |
 | Azure OpenAI | start with `--upstream azure=https://<resource>.openai.azure.com`, then use `http://127.0.0.1:8787/azure` as the endpoint |
 | A local or self-hosted model server (Ollama, vLLM, LiteLLM) | start with `--upstream local=http://127.0.0.1:11434`, then use `http://127.0.0.1:8787/local/v1` |
 | Frameworks (LangChain, LlamaIndex, Semantic Kernel, Microsoft Agent Framework, ...) | they call one of the SDKs above: set the base URL or endpoint on the model client they use |
@@ -43,6 +44,25 @@ Each upstream is reached at `/<name>/` on the proxy. `--upstream NAME=URL` adds 
 The proxy reads requests in OpenAI's format unless the name or host says anthropic. Use
 `NAME=anthropic:URL` or `NAME=openai:URL` to say which. Plain `http` upstreams are allowed only to
 this machine.
+
+### Claude Code
+
+Start the proxy, then start Claude Code from a terminal that has the setting:
+
+```bash
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8787/anthropic
+claude
+```
+
+Your Claude sign-in keeps working. To record every session, put the variable in the `env` block of
+`~/.claude/settings.json`. Claude Code then needs the proxy: without it, it cannot reach the model.
+
+The record holds Claude Code's own instructions, your words, the files it read, the commands it
+asked for and the results it reported. Claude Code can put your email address in its instructions,
+so it can be in the record too. Use `mnestiq redact` before you share one.
+
+Tried with Claude Code 2.1.317 on Windows and a claude.ai sign-in, in two short sessions without
+sub-agents or web pages. The Claude desktop app does not read this variable.
 
 ## Runs
 
